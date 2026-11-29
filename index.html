@@ -18,6 +18,8 @@ LAYOUT: header + meter, tabs, category sidebar left, one long list right that ne
   --acc:#03a9f4;--acc2:light-dark(#0277bd,#4fc3f7);--warn:#ff9800;--bad:#ef5350;--good:#66bb6a;--broom:#ffca28}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+@font-face{font-family:"MDI";src:url(vendor/mdi/materialdesignicons-webfont.woff2) format("woff2");font-display:block}
+.mdi{font-family:MDI;font-style:normal;font-weight:normal;line-height:1;display:inline-block;-webkit-font-smoothing:antialiased}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
 button,input,select,textarea{font:inherit;color:inherit}
 button{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer;min-height:36px}
@@ -66,11 +68,15 @@ aside h3{margin:6px 4px 6px;font-size:13px;color:var(--mute);font-weight:600}
 .ghead{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--panel2);border-top:1px solid var(--line);font-weight:600;cursor:pointer;user-select:none}
 .ghead:first-child{border-top:none}
 .ghead .n{color:var(--mute);font-weight:400}
-.row{display:grid;grid-template-columns:24px 26px minmax(0,1fr) 190px 170px 120px 80px;gap:8px;align-items:start;padding:8px 12px;border-top:1px solid var(--line);position:relative}
+.row{display:grid;grid-template-columns:24px 36px minmax(0,1fr) 190px 170px 120px 80px;gap:8px;align-items:start;padding:8px 12px;border-top:1px solid var(--line);position:relative}
 .row:hover{background:color-mix(in srgb,var(--panel2) 60%,transparent)}
 .row.sel{background:color-mix(in srgb,var(--acc) 10%,transparent)}
 .row.del{opacity:.5}.row.del .nm{text-decoration:line-through}
-.row .ic{font-size:18px;line-height:34px;text-align:center}
+.ib{position:relative;width:36px;height:36px;min-height:36px;padding:0;border-radius:9px;display:grid;place-items:center;font-size:23px;background:var(--panel2);border:1px solid var(--line);color:var(--acc2)}
+.ib.def{color:var(--mute);background:none;border-style:dashed}
+.ib.chg{border-color:var(--acc2);border-style:solid}
+.ib .bun{position:absolute;right:-7px;bottom:-6px;font-size:13px;line-height:1}
+.ib .tomb{font-size:20px}
 .row input.nm{width:100%;border-color:transparent;background:transparent;font-weight:600;padding:5px 7px}
 .row input.ds{width:100%;border-color:transparent;background:transparent;color:var(--mute);font-size:13px;min-height:28px;padding:3px 7px}
 .row input.nm:hover,.row input.ds:hover{border-color:var(--line)}
@@ -89,7 +95,7 @@ aside h3{margin:6px 4px 6px;font-size:13px;color:var(--mute);font-weight:600}
 .badge.bad{color:var(--bad);border-color:var(--bad)}
 .peek{grid-column:3/-1;margin:4px 0 2px;max-height:340px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:12.5px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre}
 .chk{width:18px;height:18px;margin-top:8px;accent-color:var(--acc)}
-.cols{display:grid;grid-template-columns:24px 26px minmax(0,1fr) 190px 170px 120px 80px;gap:8px;padding:6px 12px;font-size:12px;color:var(--mute);border-bottom:1px solid var(--line)}
+.cols{display:grid;grid-template-columns:24px 36px minmax(0,1fr) 190px 170px 120px 80px;gap:8px;padding:6px 12px;font-size:12px;color:var(--mute);border-bottom:1px solid var(--line)}
 
 .sweep{position:absolute;right:40%;top:6px;pointer-events:none;font-size:20px;animation:sweep .9s ease-out forwards}
 @keyframes sweep{0%{opacity:0;transform:translate(0,0) rotate(0)}20%{opacity:1}100%{opacity:0;transform:translate(160px,-30px) rotate(40deg)}}
@@ -118,18 +124,24 @@ dialog pre{margin:0;max-height:220px;overflow:auto;background:var(--bg);border:1
 .parade{position:fixed;bottom:4px;left:0;right:0;height:44px;pointer-events:none;z-index:50;overflow:hidden}
 .parade span{position:absolute;bottom:0;font-size:32px;animation:hop 5s linear forwards}
 @keyframes hop{0%{left:-50px;transform:translateY(0)}10%{transform:translateY(-14px)}20%{transform:translateY(0)}30%{transform:translateY(-14px)}40%{transform:translateY(0)}50%{transform:translateY(-14px)}60%{transform:translateY(0)}70%{transform:translateY(-14px)}80%{transform:translateY(0)}90%{transform:translateY(-14px)}100%{left:105%;transform:translateY(0)}}
+.igrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:6px;max-height:52vh;overflow:auto;padding:2px}
+.ico{display:grid;justify-items:center;gap:4px;padding:8px 4px;min-height:74px;background:var(--panel2)}
+.ico i{font-size:28px;color:var(--acc2)}
+.ico small{font-size:11px;color:var(--mute);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ico.cur{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.isec{font-size:13px;color:var(--mute);margin:4px 0 -4px;font-weight:600}
 @media(prefers-reduced-motion:reduce){.sweep,.parade span{animation:none;display:none}.meter .fill{transition:none}}
 
 @media(max-width:1100px){
-  .row,.cols{grid-template-columns:24px 26px minmax(0,1fr) 170px 80px}
+  .row,.cols{grid-template-columns:24px 36px minmax(0,1fr) 170px 80px}
   .row .lbw,.row .meta,.cols .lbw,.cols .meta{display:none}
 }
 @media(max-width:760px){
   .wrap{grid-template-columns:minmax(0,1fr)}
   aside{position:static;max-height:none}
-  .row{grid-template-columns:24px minmax(0,1fr) 80px}
-  .row .ic,.cols{display:none}
-  .row .catw{grid-column:2/3}
+  .row{grid-template-columns:24px 36px minmax(0,1fr) 80px}
+  .cols{display:none}
+  .row .catw{grid-column:3/4}
 }
 </style>
 </head>
@@ -155,10 +167,17 @@ dialog pre{margin:0;max-height:220px;overflow:auto;background:var(--bg);border:1
 <dialog id="dlgExport"><div class="dh"><h2>Export &amp; apply</h2><button data-close>Close</button></div><div class="db" id="exportBody"></div></dialog>
 <dialog id="dlgImport"><div class="dh"><h2>Import from Home Assistant</h2><button data-close>Close</button></div><div class="db" id="importBody"></div></dialog>
 <dialog id="dlgMore"><div class="dh"><h2>Housekeeping</h2><button data-close>Close</button></div><div class="db" id="moreBody"></div></dialog>
+<dialog id="dlgIcon"><div class="dh"><h2 id="iconTitle">Pick an icon</h2><button data-close>Close</button></div><div class="db">
+  <div class="row2"><input id="iconQ" type="search" placeholder="Search 7,400+ icons… (lamp, garage, printer, alarm)" style="flex:1 1 240px" autocomplete="off">
+  <button id="iconDefault" title="Remove the custom icon">Use default</button><button id="iconLucky" title="Let fate decide">🎲 Surprise me</button></div>
+  <div id="iconGrid"></div>
+  <p class="hint" style="margin:0">Enter picks the first match. Typing a full value like <code>mdi:fire</code> or <code>phu:something</code> and pressing Enter uses it as-is.</p>
+</div></dialog>
 <dialog id="dlgAsk"><div class="dh"><h2 id="askTitle">Name</h2></div><form class="db" id="askForm" method="dialog"><input id="askInput" autocomplete="off"><div class="row2"><button class="pri" value="ok">OK</button><button value="cancel" formnovalidate>Cancel</button></div></form></dialog>
 <div class="toast" id="toast"></div>
 
 <script src="vendor/js-yaml.min.js"></script>
+<script src="vendor/mdi/icons.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

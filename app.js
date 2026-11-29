@@ -20,6 +20,25 @@ const HA_TAGS = ['!secret', '!include', '!input', '!env_var', '!include_dir_list
 const SCHEMA = jsyaml.DEFAULT_SCHEMA.extend(HA_TAGS.flatMap(t => ['scalar', 'sequence', 'mapping'].map(kind =>
   new jsyaml.Type(t, { kind, construct: d => ({ __tag: t, value: d }) }))));
 
+/* ---------- icons (Material Design Icons, same set HA uses) ---------- */
+const ICONS = (window.MDI_INDEX || '').split('\n').filter(Boolean).map(l => { const [n, cp, w] = l.split('|'); return { n, cp, w: w || '' }; });
+const MDI = new Map(ICONS.map(i => [i.n, i.cp]));
+const DEFAULT_ICON = { automation: 'mdi:robot', script: 'mdi:script-text', scene: 'mdi:palette' };
+const POPULAR = ['lightbulb', 'lightbulb-group', 'outdoor-lamp', 'led-strip-variant', 'alarm-light', 'shield-home', 'bell-ring', 'bell-sleep', 'door', 'garage', 'garage-open', 'lock', 'cctv', 'motion-sensor', 'thermometer', 'fire', 'fan', 'air-conditioner', 'water', 'weather-night', 'weather-sunny', 'solar-power', 'printer-3d', 'printer-3d-nozzle', 'television', 'speaker', 'cast', 'robot', 'script-text', 'home-automation', 'timer-outline', 'calendar-clock', 'cellphone-message', 'car', 'dog', 'trash-can', 'broom', 'party-popper'];
+const iconName = v => typeof v === 'string' && /^(mdi|hass):/.test(v) ? v.slice(v.indexOf(':') + 1) : null;
+function iconGlyph(v, extra = '') {
+  const cp = MDI.get(iconName(v));
+  return cp ? `<i class="mdi ${extra}" aria-hidden="true">${String.fromCodePoint(parseInt(cp, 16))}</i>` : `<span title="${esc(v)}" style="font-size:15px">❓</span>`;
+}
+const defaultIcon = it => it.kind === 'automation' && it.ha?.s === 'off' ? 'mdi:robot-off' : DEFAULT_ICON[it.kind];
+function icCell(it) {
+  if (it.del) return '<span class="tomb">🪦</span>';
+  const bun = !it.category && it.uid != null ? '<span class="bun" title="Dust bunny: no category yet">🐇</span>' : '';
+  return iconGlyph(it.icon || defaultIcon(it)) + bun;
+}
+let recentIcons = [];
+try { recentIcons = JSON.parse(localStorage.getItem('ha-buddy:icons') || '[]'); } catch (e) { }
+
 /* ---------- state ---------- */
 const S = {
   tab: 'automation', files: {}, cats: {}, catRenames: {}, ha: null,
@@ -130,7 +149,8 @@ function makeItems(kind, parsed) {
     if (kind === 'script') info = `${arr(d.sequence).length} steps` + (d.fields ? ` · ${Object.keys(d.fields).length} fields` : '');
     if (kind === 'scene') info = `${Object.keys(d.entities || {}).length} entities`;
     if (d.mode && kind !== 'scene') info += ` · ${d.mode}`;
-    return { kind, key, uid: realId, block: b, alias, origAlias: alias, description, origDesc: description,
+    const yamlIcon = kind !== 'automation' && typeof d.icon === 'string' ? d.icon : null;
+    return { kind, key, uid: realId, block: b, alias, origAlias: alias, description, origDesc: description, yamlIcon, icon: null, origIcon: null, iconTarget: 'yaml',
       category: null, origCat: null, labels: [], origLabels: [], del: false, info, error: b.error };
   });
 }
@@ -151,6 +171,10 @@ function applyHa(kind) {
   for (const it of S.files[kind].items) {
     const e = it.uid != null ? haIdx[kind]?.[it.uid] : null;
     it.ha = e || null;
+    it.regIcon = e?.i || null;
+    it.origIcon = it.icon = it.regIcon || it.yamlIcon || null;
+    // automations can only get icons via the entity registry; scripts/scenes use YAML unless HA already has an override
+    it.iconTarget = kind === 'automation' || it.regIcon ? 'reg' : 'yaml';
     if (e) {
       const cid = e.c?.[kind];
       const cat = cid ? (S.ha.categories[kind] || []).find(c => c.category_id === cid) : null;
@@ -180,6 +204,7 @@ function changes(it) {
   if (it.description !== it.origDesc) c.push('description');
   if ((it.category || null) !== (it.origCat || null)) c.push('category');
   if (!sameList(it.labels, it.origLabels)) c.push('labels');
+  if ((it.icon || null) !== (it.origIcon || null)) c.push('icon');
   return c;
 }
 const pendingCount = () => KEYS.reduce((n, k) => n + S.files[k].items.filter(i => changes(i).length).length, 0);
@@ -194,7 +219,7 @@ function save() {
       for (const k of KEYS) {
         edits[k] = {};
         for (const it of S.files[k].items) if (changes(it).length)
-          edits[k][it.key] = { alias: it.alias, description: it.description, category: it.category, labels: it.labels, del: it.del };
+          edits[k][it.key] = { alias: it.alias, description: it.description, category: it.category, labels: it.labels, del: it.del, icon: it.icon };
       }
       localStorage.setItem(STORE, JSON.stringify({
         raw: Object.fromEntries(KEYS.map(k => [k, S.files[k].raw])), edits, cats: S.cats, catRenames: S.catRenames, ha: S.ha,
@@ -280,6 +305,7 @@ function visible(kind) {
       case 'changed': return changes(it).length > 0;
       case 'del': return it.del;
       case 'stale': return isStale(it);
+      case 'noicon': return !it.icon && !it.del;
       case 'problems': return problems(it, dups).length > 0;
     }
     return true;
@@ -342,10 +368,10 @@ function renderSide() {
       `<div class="cat" data-lbl="${esc(l)}"><span class="nm">🏷 ${esc(l)}</span><span class="n">${n}</span></div>`).join('')}` : ''}
     ${keysHelp()}`;
 }
-const keysHelp = () => `<p class="hint"><b>Speed mode:</b> click a row, then<br><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>1</kbd>–<kbd>9</kbd> set category &amp; hop to next · <kbd>0</kbd> clear · <kbd>Enter</kbd> rename (Enter again saves &amp; goes to next) · <kbd>x</kbd> select · <kbd>d</kbd> delete · <kbd>p</kbd> peek YAML · <kbd>/</kbd> search</p>`;
+const keysHelp = () => `<p class="hint"><b>Speed mode:</b> click a row, then<br><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>1</kbd>–<kbd>9</kbd> set category &amp; hop to next · <kbd>0</kbd> clear · <kbd>Enter</kbd> rename (Enter again saves &amp; goes to next) · <kbd>x</kbd> select · <kbd>d</kbd> delete · <kbd>i</kbd> icon · <kbd>p</kbd> peek YAML · <kbd>/</kbd> search</p>`;
 
 /* ---------- render: main ---------- */
-const FILTERS = [['all', 'All'], ['uncat', '🐇 Uncategorized'], ['nodesc', 'No description'], ['stale', 'Stale 90d+'], ['problems', 'Problems'], ['changed', 'Changed'], ['del', '🪦 To delete']];
+const FILTERS = [['all', 'All'], ['uncat', '🐇 Uncategorized'], ['nodesc', 'No description'], ['stale', 'Stale 90d+'], ['problems', 'Problems'], ['noicon', 'No icon'], ['changed', 'Changed'], ['del', '🪦 To delete']];
 
 function renderMain(focusKey) {
   const k = S.tab, f = S.files[k];
@@ -384,8 +410,6 @@ function renderMain(focusKey) {
 
 function rowHtml(it, dups) {
   const k = it.kind, ch = changes(it), pr = problems(it, dups);
-  const icon = it.del ? '🪦' : (!it.category && it.uid != null ? '🐇' : KINDS[k].icon);
-  const iconT = it.del ? 'RIP — will be removed on export' : (!it.category && it.uid != null ? 'Dust bunny: no category yet' : '');
   const opts = `<option value="">— none —</option>${S.cats[k].map((c, i) => `<option value="${esc(c)}" ${c === it.category ? 'selected' : ''}>${i < 9 ? (i + 1) + ' · ' : ''}${esc(c)}</option>`).join('')}<option value="__new">＋ New category…</option>`;
   const run = lastRun(it), when = ago(run);
   const meta = it.ha
@@ -393,7 +417,7 @@ function rowHtml(it, dups) {
     : `${esc(it.info)}${it.uid != null ? `<br><span>${esc(k === 'script' ? 'script.' + it.key : k + '.' + slug(it.origAlias || ''))}${k === 'script' ? '' : ' ?'}</span>` : ''}`;
   return `<div class="row ${S.sel.has(it.key) ? 'sel' : ''} ${it.del ? 'del' : ''}" tabindex="0" data-k="${esc(it.key)}">
     <input type="checkbox" class="chk" aria-label="Select" ${S.sel.has(it.key) ? 'checked' : ''}>
-    <div class="ic" title="${esc(iconT)}">${icon}</div>
+    <button class="ib ${it.icon ? '' : 'def'} ${ch.includes('icon') ? 'chg' : ''}" data-a="icon" title="${it.del ? 'RIP — will be removed on export' : esc(it.icon || defaultIcon(it) + ' (default)') + ' — click or press i to change'}" ${it.uid == null && it.iconTarget === 'reg' ? 'disabled' : ''}>${icCell(it)}</button>
     <div>
       <input class="nm" value="${esc(it.alias)}" placeholder="(no name)" aria-label="Name" spellcheck="false">
       ${KINDS[k].desc ? `<input class="ds" value="${esc(it.description)}" placeholder="Add a description…" aria-label="Description">` : ''}
@@ -414,7 +438,7 @@ const itemOf = el => { const r = el.closest('.row'); return r ? S.files[S.tab].i
 function refreshRow(it) {
   const r = rowEl(it.key); if (!r) return;
   r.querySelector('.badges').innerHTML = badgeHtml(changes(it), problems(it, dupSet(it.kind)));
-  r.querySelector('.ic').textContent = it.del ? '🪦' : (!it.category && it.uid != null ? '🐇' : KINDS[it.kind].icon);
+  const ib = r.querySelector('.ib'); ib.innerHTML = icCell(it); ib.classList.toggle('def', !it.icon); ib.classList.toggle('chg', changes(it).includes('icon'));
   renderMeter(); renderTabs(); save();
 }
 
@@ -428,7 +452,7 @@ function renderBulk() {
     <input id="bLbl" placeholder="label" style="width:110px"><button id="bLblAdd">+ Label</button><button id="bLblRm">− Label</button>
     <input id="bFind" placeholder="find in names" style="width:130px"><input id="bRepl" placeholder="replace with" style="width:120px">
     <label style="font-size:13px"><input type="checkbox" id="bRx"> regex</label><button id="bRen">Rename</button>
-    <button id="bDel">🗑 Delete</button><button id="bUndel">↩ Keep</button><button id="bClr" class="ghost">Clear</button>`;
+    <button id="bIcon">Set icon</button><button id="bDel">🗑 Delete</button><button id="bUndel">↩ Keep</button><button id="bClr" class="ghost">Clear</button>`;
 }
 
 function renderEmpty() {
@@ -479,6 +503,61 @@ async function renameCategory(old) {
   save(); rerenderKeepingFocus(); toast(`Renamed to “${n}”`);
 }
 
+/* ---------- icon picker ---------- */
+const STOP = new Set(['the', 'and', 'for', 'when', 'while', 'with', 'from', 'set', 'turn', 'new', 'automation', 'script', 'scene', 'too', 'long', 'off', 'all', 'full', 'test', 'night', 'awake']);
+const SYN = { temp: 'thermometer', temperature: 'thermometer', kiln: 'fire', heat: 'fire', led: 'led-strip-variant', leds: 'led-strip-variant', light: 'lightbulb', lights: 'lightbulb', lamp: 'lamp', arm: 'shield-lock', disarm: 'shield-off', alarm: 'shield-home', away: 'home-export-outline', arrival: 'home-import-outline', notify: 'bell-ring', alert: 'bell-alert', announce: 'bullhorn', tts: 'bullhorn', say: 'bullhorn', movie: 'movie-open', tv: 'television', printer: 'printer-3d', print: 'printer-3d', paused: 'pause-circle', porch: 'outdoor-lamp', sunset: 'weather-sunset', sunrise: 'weather-sunset-up', morning: 'weather-sunset-up', bedtime: 'bed', sleep: 'sleep', vacuum: 'robot-vacuum', trash: 'trash-can', dog: 'dog-side', camera: 'cctv' };
+let picking = [];
+function iconCard(name, cur) {
+  const v = 'mdi:' + name;
+  return `<button class="ico ${v === cur ? 'cur' : ''}" data-icon="${v}" title="${v}">${iconGlyph(v)}<small>${esc(name)}</small></button>`;
+}
+function searchIcons(q, limit = 240) {
+  const toks = q.toLowerCase().replace(/^mdi:/, '').split(/[\s,]+/).filter(Boolean);
+  const out = [];
+  for (const i of ICONS) {
+    let sc = 0, ok = true;
+    for (const t of toks) {
+      if (i.n === t) sc += 100; else if (i.n.split('-').includes(t)) sc += 70; else if (i.n.startsWith(t)) sc += 50; else if (i.n.includes(t)) sc += 30; else if (i.w.includes(t)) sc += 10; else { ok = false; break; }
+    }
+    if (ok) out.push([sc - i.n.length / 100, i.n]);
+  }
+  const res = out.sort((a, b) => b[0] - a[0]).map(x => x[1]);
+  const syn = toks.length === 1 && SYN[toks[0]];
+  return (syn && MDI.has(syn) ? [syn, ...res.filter(n => n !== syn)] : res).slice(0, limit);
+}
+function renderIconGrid() {
+  const q = $('#iconQ').value.trim(), cur = picking.length === 1 ? picking[0].icon : null;
+  let html = '';
+  if (q) {
+    const hits = searchIcons(q);
+    html = hits.length ? `<div class="igrid">${hits.map(n => iconCard(n, cur)).join('')}</div>${hits.length === 240 ? '<p class="hint">Showing the top 240 — keep typing to narrow it down.</p>' : ''}`
+      : `<p class="hint">No icons match “${esc(q)}”. 🕵️ Try a synonym (bulb, lamp, light…).</p>`;
+  } else {
+    const words = [...new Set(picking.flatMap(i => i.alias.toLowerCase().split(/[^a-z0-9]+/)).filter(w => w.length > 2 && !STOP.has(w) && !/^\d+$/.test(w)))];
+    if (picking.some(i => /3d|print/i.test(i.alias))) words.unshift('printer-3d');
+    const sugg = [...new Set(words.flatMap(w => [...(SYN[w] && MDI.has(SYN[w]) ? [SYN[w]] : []), ...searchIcons(w, 6)]))].slice(0, 24);
+    const sec = (t, list) => list.length ? `<div class="isec">${t}</div><div class="igrid">${list.map(n => iconCard(n, cur)).join('')}</div>` : '';
+    html = sec('Recently used', recentIcons.map(iconName).filter(n => MDI.has(n)))
+      + sec(`Ideas from the name${words.length ? ` (${esc(words.slice(0, 4).join(', '))})` : ''}`, sugg)
+      + sec('Popular in HA', POPULAR.filter(n => MDI.has(n)));
+  }
+  $('#iconGrid').innerHTML = html;
+}
+function openPicker(items) {
+  picking = items.filter(i => !i.del && !(i.uid == null && i.iconTarget === 'reg'));
+  if (!picking.length) return toast('Nothing here can take an icon');
+  $('#iconTitle').textContent = picking.length === 1 ? `Icon for “${picking[0].alias || picking[0].key}”` : `Icon for ${picking.length} items`;
+  $('#iconQ').value = '';
+  renderIconGrid();
+  $('#dlgIcon').showModal(); $('#iconQ').focus();
+}
+function pickIcon(v) {
+  const focusKey = picking.length === 1 ? picking[0].key : document.activeElement?.closest?.('.row')?.dataset.k;
+  picking.forEach(i => { i.icon = v || null; });
+  if (v) { recentIcons = [v, ...recentIcons.filter(x => x !== v)].slice(0, 16); try { localStorage.setItem('ha-buddy:icons', JSON.stringify(recentIcons)); } catch (e) { } }
+  $('#dlgIcon').close(); save(); rerenderKeepingFocus(focusKey);
+}
+
 /* ---------- export ---------- */
 function patched(kind) {
   const f = S.files[kind], K = KINDS[kind], out = [...f.header];
@@ -487,6 +566,7 @@ function patched(kind) {
     const lines = [...it.block.lines], isList = K.shape === 'list';
     if (it.alias !== it.origAlias) setKey(lines, it.block.K, isList, K.nameKey, it.alias, ['id']);
     if (K.desc && it.description !== it.origDesc) setKey(lines, it.block.K, isList, 'description', it.description, [K.nameKey, 'id']);
+    if (it.iconTarget === 'yaml' && (it.icon || null) !== (it.origIcon || null)) setKey(lines, it.block.K, isList, 'icon', it.icon || '', ['description', K.nameKey, 'id']);
     out.push(...lines);
   }
   return out.join('\n') + (f.trail || out.length ? '\n' : '');
@@ -505,7 +585,8 @@ function applyPayload() {
         const la = it.labels.filter(l => !it.origLabels.includes(l)), lr = it.origLabels.filter(l => !it.labels.includes(l));
         if (la.length) op.la = la; if (lr.length) op.lr = lr; la.forEach(l => labels.add(l));
       }
-      if ('c' in op || op.la || op.lr) P.ops.push(op);
+      if (ch.includes('icon') && it.iconTarget === 'reg') op.i = it.icon || null;
+      if ('c' in op || 'i' in op || op.la || op.lr) P.ops.push(op);
     }
     const ren = S.catRenames[k].filter(r => r.from !== r.to);
     if (ren.length) P.renames[k] = ren;
@@ -525,7 +606,7 @@ const READ_SNIPPET = `(async () => {
     const d = e.entity_id.split('.')[0];
     if (!D.includes(d)) continue;
     const st = h.states[e.entity_id];
-    out.entities.push({ e: e.entity_id, d, u: e.unique_id, c: e.categories || {}, l: e.labels || [], n: e.name || null,
+    out.entities.push({ e: e.entity_id, d, u: e.unique_id, c: e.categories || {}, l: e.labels || [], n: e.name || null, i: e.icon || null,
       s: st ? st.state : null, t: st ? st.attributes.last_triggered ?? null : null });
   }
   const json = JSON.stringify(out);
@@ -560,6 +641,7 @@ function applySnippet(P) {
     if (!e) { miss.push(o.d + ':' + o.u); continue; }
     const m = { type: 'config/entity_registry/update', entity_id: e.entity_id };
     if ('c' in o) m.categories = { [o.d]: o.c ? catIds[o.d][o.c.toLowerCase()] : null };
+    if ('i' in o) m.icon = o.i;
     if (o.la || o.lr) {
       const rm = new Set((o.lr || []).map(n => lm[n.toLowerCase()]));
       const set = new Set((e.labels || []).filter(id => !rm.has(id)));
@@ -581,22 +663,23 @@ function renderExport(kindSel) {
     const name = esc(it.origAlias || it.key);
     const bits = ch.map(c => c === 'renamed' ? `<s>${name}</s> → <b>${esc(it.alias)}</b>`
       : c === 'description' ? 'description updated' : c === 'category' ? `category: ${esc(it.origCat || '—')} → <b>${esc(it.category || '—')}</b>`
-        : c === 'labels' ? `labels: <b>${esc(it.labels.join(', ') || '—')}</b>` : '🪦 <b>delete</b>');
+        : c === 'labels' ? `labels: <b>${esc(it.labels.join(', ') || '—')}</b>`
+          : c === 'icon' ? `icon ${iconGlyph(it.origIcon || defaultIcon(it))} → ${iconGlyph(it.icon || defaultIcon(it))} <span class="hint" style="margin:0">(${it.iconTarget === 'yaml' ? 'YAML' : 'HA registry'})</span>` : '🪦 <b>delete</b>');
     rows.push(`<div>${KINDS[k].icon} ${ch.includes('renamed') ? '' : `<b>${name}</b> — `}${bits.join(' · ')}</div>`);
   }
-  const yamlKinds = loaded.filter(k => S.files[k].items.some(i => changes(i).some(c => ['renamed', 'description', 'delete'].includes(c))));
+  const yamlKinds = loaded.filter(k => S.files[k].items.some(i => changes(i).some(c => ['renamed', 'description', 'delete'].includes(c) || (c === 'icon' && i.iconTarget === 'yaml'))));
   const ks = kindSel && loaded.includes(kindSel) ? kindSel : (yamlKinds[0] || loaded[0]);
   const noId = loaded.flatMap(k => S.files[k].items.filter(i => i.uid == null && changes(i).some(c => c === 'category' || c === 'labels')));
   $('#exportBody').innerHTML = !loaded.length ? '<p>Nothing loaded yet.</p>' : `
     <div><b>${rows.length} change${rows.length === 1 ? '' : 's'}</b>${rows.length ? '' : ' — nothing to do. Suspiciously tidy. 🧐'}</div>
     ${rows.length ? `<div class="chg-list">${rows.join('')}</div>` : ''}
-    <h3 style="margin:6px 0 0">1 · YAML (names, descriptions, deletions)</h3>
+    <h3 style="margin:6px 0 0">1 · YAML (names, descriptions, deletions, script/scene icons)</h3>
     ${yamlKinds.length ? '' : '<p class="hint" style="margin:0">No YAML edits — skip this step.</p>'}
     <div class="ktab">${loaded.map(k => `<button class="chip" data-ek="${k}" aria-pressed="${k === ks}">${KINDS[k].file}${yamlKinds.includes(k) ? ' •' : ''}</button>`).join('')}</div>
     <textarea id="exYaml" rows="10" readonly>${esc(patched(ks))}</textarea>
     <div class="row2"><button class="pri" data-copy="yaml">Copy ${KINDS[ks].file}</button><button data-dl="${ks}">Download</button>
       <span class="hint" style="margin:0">Comments and formatting are kept; only the edited lines change.</span></div>
-    <h3 style="margin:6px 0 0">2 · Categories &amp; labels (${P.ops.length} update${P.ops.length === 1 ? '' : 's'})</h3>
+    <h3 style="margin:6px 0 0">2 · Categories, labels &amp; automation icons (${P.ops.length} update${P.ops.length === 1 ? '' : 's'})</h3>
     ${noId.length ? `<p class="hint" style="margin:0;color:var(--warn)">${noId.length} item(s) have no <code>id:</code>, so HA can’t store categories/labels for them.</p>` : ''}
     <div class="row2"><button class="pri" data-copy="apply" ${P.ops.length || Object.keys(P.renames).length ? '' : 'disabled'}>Copy apply snippet</button></div>
     <ol>
@@ -614,9 +697,13 @@ function markApplied() {
   for (const k of KEYS) {
     const f = S.files[k]; if (!f.raw.trim()) continue;
     const raw = patched(k);
-    const keep = f.items.filter(i => !i.del).map(i => ({ key: i.key, category: i.category, labels: i.labels }));
+    const keep = f.items.filter(i => !i.del).map(i => ({ key: i.key, category: i.category, labels: i.labels, icon: i.icon, reg: i.iconTarget === 'reg' }));
     loadKind(k, raw, null);
-    for (const it of f.items) { const o = keep.find(x => x.key === it.key); if (o) { it.category = it.origCat = o.category; it.labels = [...o.labels]; it.origLabels = [...o.labels]; } }
+    for (const it of f.items) {
+      const o = keep.find(x => x.key === it.key); if (!o) continue;
+      it.category = it.origCat = o.category; it.labels = [...o.labels]; it.origLabels = [...o.labels];
+      if (o.reg) { it.regIcon = o.icon; it.iconTarget = 'reg'; it.icon = it.origIcon = o.icon || it.yamlIcon || null; }
+    }
     S.catRenames[k] = [];
   }
   save(); renderMain(); $('#dlgExport').close(); toast('Baseline reset — fresh start 🧼');
@@ -625,7 +712,7 @@ function markApplied() {
 /* ---------- import ---------- */
 function renderImport() {
   $('#importBody').innerHTML = `
-    <p style="margin:0">Pulls existing <b>categories, labels, on/off state and last-run times</b> straight from HA so you’re not starting blind. Optional, but it makes the “Stale” filter and safe label edits work.</p>
+    <p style="margin:0">Pulls existing <b>categories, labels, icons, on/off state and last-run times</b> straight from HA so you’re not starting blind. Optional, but it makes the “Stale” filter and safe label edits work.</p>
     <ol><li>Open Home Assistant in this browser and press <kbd>F12</kbd> → Console.</li><li>Paste this and press Enter. It only <i>reads</i>; it copies the result to your clipboard.</li></ol>
     <pre>${esc(READ_SNIPPET)}</pre>
     <div class="row2"><button class="pri" id="copyRead">Copy read snippet</button></div>
@@ -638,7 +725,7 @@ function doImport(txt) {
   let d; try { d = JSON.parse(txt.trim()); } catch (e) { return toast('That doesn’t look like the snippet output 🤔'); }
   if (!d || !d.entities || !d.categories) return toast('Missing data — did the whole line get copied?');
   const pending = {};
-  for (const k of KEYS) { pending[k] = {}; for (const it of S.files[k].items) if (changes(it).length) pending[k][it.key] = { alias: it.alias, description: it.description, del: it.del, ...(changes(it).includes('category') ? { category: it.category } : {}), ...(changes(it).includes('labels') ? { labels: it.labels } : {}) }; }
+  for (const k of KEYS) { pending[k] = {}; for (const it of S.files[k].items) if (changes(it).length) pending[k][it.key] = { alias: it.alias, description: it.description, del: it.del, ...(changes(it).includes('icon') ? { icon: it.icon } : {}), ...(changes(it).includes('category') ? { category: it.category } : {}), ...(changes(it).includes('labels') ? { labels: it.labels } : {}) }; }
   S.ha = d; buildHaIdx();
   KEYS.forEach(k => loadKind(k, S.files[k].raw, pending[k]));
   save(); renderMain(); $('#dlgImport').close();
@@ -772,6 +859,7 @@ const DEMO = {
 `,
   script: `porch_lights_on:
   alias: porch lights on
+  icon: mdi:outdoor-lamp
   sequence:
   - action: light.turn_on
     target:
@@ -796,6 +884,7 @@ test_script_2:
 `,
   scene: `- id: '1707300000101'
   name: Movie night
+  icon: mdi:movie-open
   entities:
     light.living_room:
       state: 'on'
@@ -813,10 +902,10 @@ const DEMO_HA = () => {
     categories: { automation: [{ category_id: 'c1', name: '3D printer stuff' }, { category_id: 'c2', name: 'Alarm' }, { category_id: 'c3', name: 'Alerts/Minders' }], script: [], scene: [] },
     labels: [{ label_id: 'l1', name: 'outdoor' }],
     entities: [
-      { e: 'automation.night_set_3d_printersled', d: 'automation', u: '1707300000001', c: { automation: 'c1' }, l: [], s: 'off', t: h(24 * 295) },
+      { e: 'automation.night_set_3d_printersled', d: 'automation', u: '1707300000001', c: { automation: 'c1' }, l: [], i: 'mdi:printer-3d', s: 'off', t: h(24 * 295) },
       { e: 'automation.3dprint_leds_full_onawake', d: 'automation', u: '1707300000002', c: { automation: 'c1' }, l: [], s: 'off', t: h(24 * 294) },
       { e: 'automation.3dprinter_k1c_paused', d: 'automation', u: '1707300000003', c: { automation: 'c1' }, l: [], s: 'off', t: h(24 * 86) },
-      { e: 'automation.alarm_arm', d: 'automation', u: '1707300000004', c: { automation: 'c2' }, l: [], s: 'on', t: h(16) },
+      { e: 'automation.alarm_arm', d: 'automation', u: '1707300000004', c: { automation: 'c2' }, l: [], i: 'mdi:shield-home', s: 'on', t: h(16) },
       { e: 'automation.alarm_door_opened_while_away', d: 'automation', u: '1707300000005', c: { automation: 'c2' }, l: [], s: 'on', t: h(16) },
       { e: 'automation.alarm_disarm_on_arrival', d: 'automation', u: '1707300000006', c: { automation: 'c2' }, l: [], s: 'on', t: h(1) },
       { e: 'automation.garage_open_too_long', d: 'automation', u: '1707300000007', c: {}, l: ['l1'], s: 'on', t: h(50) },
@@ -849,6 +938,15 @@ document.addEventListener('click', async e => {
   if (t.id === 'demo' || t.id === 'loadDemo') { $('#dlgMore').open && $('#dlgMore').close(); return loadDemo(); }
   if (t.id === 'loadPaste') { const v = $('#pasteBox').value; if (!v.trim()) return toast('Paste something first 🙂'); loadKind(S.tab, v, null); save(); renderMain(); return toast(`Loaded ${S.files[S.tab].items.length} ${KINDS[S.tab].label.toLowerCase()}`); }
   // import / export / more
+  const ic = t.closest('[data-icon]');
+  if (ic) return pickIcon(ic.dataset.icon);
+  if (t.id === 'iconDefault') return pickIcon(null);
+  if (t.id === 'iconLucky') {
+    const r = ICONS[Math.floor(Math.random() * ICONS.length)].n;
+    $('#iconQ').value = r; renderIconGrid();
+    return toast(['🎲 The dice have spoken: ', '🎲 Fate suggests: ', '🎲 Bold choice incoming: '][Math.floor(Math.random() * 3)] + r);
+  }
+  if (t.id === 'bIcon') return openPicker(S.files[S.tab].items.filter(i => S.sel.has(i.key)));
   if (t.id === 'copyRead') return copyText(READ_SNIPPET, 'Read snippet copied');
   if (t.id === 'doImport') return doImport($('#haJson').value);
   if (t.id === 'forgetHa') { S.ha = null; buildHaIdx(); KEYS.forEach(k => loadKind(k, S.files[k].raw, null)); save(); renderMain(); $('#dlgImport').close(); return toast('HA data forgotten'); }
@@ -857,7 +955,7 @@ document.addEventListener('click', async e => {
   if (t.dataset.copy === 'apply') return copyText(applySnippet(applyPayload()), 'Apply snippet copied');
   if (t.dataset.dl) return download(KINDS[t.dataset.dl].file, patched(t.dataset.dl));
   if (t.id === 'markApplied') return markApplied();
-  if (t.id === 'doRepaste') { const pend = {}; S.files[S.tab].items.forEach(i => { if (changes(i).length) pend[i.key] = { alias: i.alias, description: i.description, category: i.category, labels: i.labels, del: i.del }; }); loadKind(S.tab, $('#repaste').value, pend); save(); renderMain(); $('#dlgMore').close(); return toast('Reloaded with your edits kept'); }
+  if (t.id === 'doRepaste') { const pend = {}; S.files[S.tab].items.forEach(i => { if (changes(i).length) pend[i.key] = { alias: i.alias, description: i.description, category: i.category, labels: i.labels, del: i.del, icon: i.icon }; }); loadKind(S.tab, $('#repaste').value, pend); save(); renderMain(); $('#dlgMore').close(); return toast('Reloaded with your edits kept'); }
   if (t.id === 'discardTab') { loadKind(S.tab, S.files[S.tab].raw, null); S.catRenames[S.tab] = []; save(); renderMain(); $('#dlgMore').close(); return toast('Edits discarded on this tab'); }
   if (t.id === 'nuke') {
     if (t.dataset.armed) { try { localStorage.removeItem(STORE); } catch (e) { } location.reload(); return; }
@@ -897,6 +995,7 @@ document.addEventListener('click', async e => {
     const it = itemOf(a); if (!it) return;
     if (a.dataset.a === 'peek') { S.peek.has(it.key) ? S.peek.delete(it.key) : S.peek.add(it.key); return rerenderKeepingFocus(it.key); }
     if (a.dataset.a === 'del') { it.del = !it.del; save(); return rerenderKeepingFocus(it.key); }
+    if (a.dataset.a === 'icon') return openPicker([it]);
   }
   const row = t.closest('.row');
   if (row && !t.closest('input,select,button,pre')) row.focus({ preventScroll: true });
@@ -904,6 +1003,7 @@ document.addEventListener('click', async e => {
 
 document.addEventListener('input', e => {
   const t = e.target;
+  if (t.id === 'iconQ') return renderIconGrid();
   if (t.id === 'q') { S.q = t.value; const pos = t.selectionStart; renderMain(); const q = $('#q'); q.focus(); q.setSelectionRange(pos, pos); return; }
   const it = itemOf(t); if (!it) return;
   if (t.classList.contains('nm')) { it.alias = t.value; refreshRow(it); }
@@ -938,6 +1038,13 @@ document.addEventListener('submit', e => {
 document.addEventListener('dblclick', e => { const c = e.target.closest('[data-cf]'); if (c && c.dataset.cf && c.dataset.cf !== '__none') renameCategory(c.dataset.cf); });
 
 document.addEventListener('keydown', e => {
+  if (e.target.id === 'iconQ' && e.key === 'Enter') {
+    e.preventDefault();
+    const v = e.target.value.trim();
+    if (/^[a-z0-9_-]+:[a-z0-9_-]+$/i.test(v) && !(iconName(v) && !MDI.has(iconName(v)))) return pickIcon(v);
+    const first = $('#iconGrid [data-icon]'); if (first) pickIcon(first.dataset.icon);
+    return;
+  }
   if ($$('dialog[open]').length) return;
   const t = e.target, row = t.closest?.('.row');
   if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(t.tagName)) { e.preventDefault(); return $('#q')?.focus(); }
@@ -974,6 +1081,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'd' || e.key === 'Delete') { it.del = !it.del; save(); return rerenderKeepingFocus(it.key); }
   if (e.key === 'x' || e.key === ' ') { e.preventDefault(); S.sel.has(it.key) ? S.sel.delete(it.key) : S.sel.add(it.key); return rerenderKeepingFocus(it.key); }
+  if (e.key === 'i') { e.preventDefault(); return openPicker([it]); }
   if (e.key === 'p') { S.peek.has(it.key) ? S.peek.delete(it.key) : S.peek.add(it.key); return rerenderKeepingFocus(it.key); }
 });
 
@@ -988,5 +1096,5 @@ KEYS.forEach(k => { const t = tidy(k); if (t) S.lastTidy[k] = t.pct; });
 renderMain();
 
 // expose internals for tests
-window.__haBuddy = { S, splitBlocks, patched, loadKind, applyPayload, applySnippet, changes, KINDS };
+window.__haBuddy = { S, searchIcons, splitBlocks, patched, loadKind, applyPayload, applySnippet, changes, KINDS };
 }

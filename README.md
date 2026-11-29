@@ -13,6 +13,7 @@ HA's built-in editor makes cleanup slow: lots of clicks per rename, a full page 
 - **Speed mode:** click a row, then press `1`–`9` to set its category and move to the next one.
 - Bulk actions: set a category, add or remove labels, find & replace in names (regex works), mark for delete.
 - Filters: uncategorized, no description, stale (not run in 90+ days), problems (duplicate names, no `id`), changed, to-delete.
+- **Icons:** the same Material Design Icons HA uses, with a searchable picker that suggests icons from the item's name (press `i` on a row), plus a 🎲 button for the indecisive.
 - Peek at any item's YAML without leaving the list.
 - Your work is saved in the browser (localStorage), so you can stop halfway and come back later.
 
@@ -31,7 +32,8 @@ It's a static page with no build step and no server.
 3. **Tidy up.**
 4. **Export / Apply:**
    - **YAML:** copy the patched file(s) back over `/config/*.yaml`, then Developer tools → YAML → reload. Only the lines you edited change; comments and formatting stay as they were.
-   - **Categories & labels:** these don't live in YAML. HA keeps them in its entity registry. HA Buddy writes a small console snippet that uses HA's own websocket API (`hass.callWS`) to create any missing categories and labels and assign them. Paste it into the console on your HA page.
+   - **Icons:** script and scene icons go into their YAML (`icon:`). Automation icons can only be set in the HA registry, so they go through the console snippet. So does any script or scene icon HA has already overridden there.
+- **Categories & labels:** these don't live in YAML. HA keeps them in its entity registry. HA Buddy writes a small console snippet that uses HA's own websocket API (`hass.callWS`) to create any missing categories and labels and assign them. Paste it into the console on your HA page.
 5. Click **"I applied it"** to reset the baseline.
 
 Make a backup before you replace YAML files.
@@ -49,3 +51,4 @@ Make a backup before you replace YAML files.
 - `index.html`: markup + styles
 - `app.js`: everything else
 - `vendor/js-yaml.min.js`: [js-yaml](https://github.com/nodeca/js-yaml) 4.1.0 (MIT)
+- `vendor/mdi/`: [Material Design Icons](https://pictogrammers.com/library/mdi/) 7.4.47 webfont (Apache-2.0) + a generated search index (`icons.js`)
