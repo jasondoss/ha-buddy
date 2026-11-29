@@ -1,0 +1,51 @@
+# HA Buddy 🧹🐇
+
+A fast, keyboard-friendly cleanup bench for Home Assistant **automations, scripts and scenes**.
+Paste in your YAML, then rename, describe, categorize, label and delete things in one long list that never loses your place. When you're done, take the results back to HA.
+
+Every uncategorized item is a **dust bunny** 🐇. Sweep them all and you get a parade.
+
+## Why
+
+HA's built-in editor makes cleanup slow: lots of clicks per rename, a full page load per item, and the list forgets your scroll position. HA Buddy puts everything on one screen:
+
+- Inline rename and description editing. **Enter** saves and jumps to the next row.
+- **Speed mode:** click a row, then press `1`–`9` to set its category and move to the next one.
+- Bulk actions: set a category, add or remove labels, find & replace in names (regex works), mark for delete.
+- Filters: uncategorized, no description, stale (not run in 90+ days), problems (duplicate names, no `id`), changed, to-delete.
+- Peek at any item's YAML without leaving the list.
+- Your work is saved in the browser (localStorage), so you can stop halfway and come back later.
+
+## Run it
+
+It's a static page with no build step and no server.
+
+- **Easiest:** open `index.html` in a browser.
+- **From HA itself:** copy the folder to `/config/www/ha-buddy/`, then open `http://<ha>:8123/local/ha-buddy/index.html`. (Anything in `/config/www` can be reached without logging in. That's fine here, because the page holds no data. Your data stays in your own browser.)
+- **Any web server** (Caddy, nginx, an LXC) works too. Just serve the folder.
+
+## Workflow
+
+1. **Paste** `automations.yaml` / `scripts.yaml` / `scenes.yaml` (or drop the file in).
+2. *(Optional, recommended)* **Import from HA:** paste a read-only snippet into your HA browser console (F12). It copies your current categories, labels, on/off state and last-run times to the clipboard. Paste that into HA Buddy.
+3. **Tidy up.**
+4. **Export / Apply:**
+   - **YAML:** copy the patched file(s) back over `/config/*.yaml`, then Developer tools → YAML → reload. Only the lines you edited change; comments and formatting stay as they were.
+   - **Categories & labels:** these don't live in YAML. HA keeps them in its entity registry. HA Buddy writes a small console snippet that uses HA's own websocket API (`hass.callWS`) to create any missing categories and labels and assign them. Paste it into the console on your HA page.
+5. Click **"I applied it"** to reset the baseline.
+
+Make a backup before you replace YAML files.
+
+## Notes / limits
+
+- Items without an `id:` can't have categories or labels. HA needs a unique id to store them, and HA Buddy flags those items.
+- Deleting an item from YAML leaves its old entity in the registry. Clean those up in Settings → Entities if they show up as unavailable.
+- Renaming the `alias` doesn't change the `entity_id`.
+- Label edits are applied as a diff (adds/removes), so labels that HA Buddy doesn't know about are never wiped.
+- Category renames in the sidebar (double-click a category) are applied as real renames in HA when the old category exists there.
+
+## Files
+
+- `index.html`: markup + styles
+- `app.js`: everything else
+- `vendor/js-yaml.min.js`: [js-yaml](https://github.com/nodeca/js-yaml) 4.1.0 (MIT)
