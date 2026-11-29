@@ -1,3 +1,11 @@
+if (!window.jsyaml || !window.MDI_INDEX) {
+  const miss = [!window.jsyaml && 'vendor/js-yaml.min.js', !window.MDI_INDEX && 'vendor/mdi/icons.js'].filter(Boolean).join(' and ');
+  const d = document.createElement('div');
+  d.style.cssText = 'margin:20px;padding:16px;border:2px solid #ef5350;border-radius:12px;font:16px system-ui';
+  d.textContent = `😿 HA Buddy couldn't load ${miss}. Serve the whole folder (not just index.html), or use dist/ha-buddy.html, which has everything built in.`;
+  document.body.prepend(d);
+  if (!window.jsyaml) throw new Error('HA Buddy: missing ' + miss);
+}
 /* HA Buddy — tidy up Home Assistant automations, scripts and scenes.
    Pure client-side. Paste YAML in, rename / describe / categorize / label / delete,
    then export patched YAML (comments & formatting preserved) plus a console snippet

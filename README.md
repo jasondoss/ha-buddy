@@ -21,7 +21,8 @@ HA's built-in editor makes cleanup slow: lots of clicks per rename, a full page 
 
 It's a static page with no build step and no server.
 
-- **Easiest:** open `index.html` in a browser.
+- **Easiest:** download `dist/ha-buddy.html` and open it. It's one self-contained file with everything built in.
+- Or open `index.html` from a full checkout. It needs the `vendor/` folder next to it.
 - **From HA itself:** copy the folder to `/config/www/ha-buddy/`, then open `http://<ha>:8123/local/ha-buddy/index.html`. (Anything in `/config/www` can be reached without logging in. That's fine here, because the page holds no data. Your data stays in your own browser.)
 - **Any web server** (Caddy, nginx, an LXC) works too. Just serve the folder.
 
@@ -47,6 +48,8 @@ Make a backup before you replace YAML files.
 - Category renames in the sidebar (double-click a category) are applied as real renames in HA when the old category exists there.
 
 ## Files
+
+- `dist/ha-buddy.html`: single-file build. Regenerate it with `python3 tools/build.py` after changing anything.
 
 - `index.html`: markup + styles
 - `app.js`: everything else
