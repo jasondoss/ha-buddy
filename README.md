@@ -28,18 +28,22 @@ It's a static page with no build step and no server.
 
 ## Workflow
 
-1. **Paste** `automations.yaml` / `scripts.yaml` / `scenes.yaml` (or drop the file in).
-2. *(Optional, recommended)* **Import from HA:** paste a read-only snippet into your HA browser console (F12). It copies your current categories, labels, on/off state and last-run times to the clipboard. Paste that into HA Buddy.
-3. **Tidy up.**
-4. **Export / Apply:**
+1. **Import from HA:** paste a read-only snippet into the browser console (F12) on your HA page. It copies your automations, scripts and scenes plus their categories, labels, icons, on/off state and last-run times to the clipboard. Paste that into HA Buddy. *(Or paste `automations.yaml` / `scripts.yaml` / `scenes.yaml` by hand.)*
+2. **Tidy up.**
+3. **Export / Apply.** The default is **one snippet that does everything** through HA's own APIs: the config API (the same one the UI editor uses) for names, descriptions, script/scene icons and deletes, and the registry websocket for categories, labels and automation icons. HA writes the files and reloads by itself.
+
+   Prefer files? Switch to "I'll paste YAML files myself":
    - **YAML:** copy the patched file(s) back over `/config/*.yaml`, then Developer tools → YAML → reload. Only the lines you edited change; comments and formatting stay as they were.
    - **Icons:** script and scene icons go into their YAML (`icon:`). Automation icons can only be set in the HA registry, so they go through the console snippet. So does any script or scene icon HA has already overridden there.
 - **Categories & labels:** these don't live in YAML. HA keeps them in its entity registry. HA Buddy writes a small console snippet that uses HA's own websocket API (`hass.callWS`) to create any missing categories and labels and assign them. Paste it into the console on your HA page.
-5. Click **"I applied it"** to reset the baseline.
+4. Click **"I applied it"** to reset the baseline.
 
 Make a backup before you replace YAML files.
 
 ## Notes / limits
+
+- Your HA can stay behind your firewall. HA Buddy never connects to HA. The snippets run in *your* browser tab on your HA page, and data moves through your clipboard.
+- The API route can only edit what HA's UI can edit (`automations.yaml`, `scripts.yaml`, `scenes.yaml`). Anything defined in packages is reported as skipped.
 
 - Items without an `id:` can't have categories or labels. HA needs a unique id to store them, and HA Buddy flags those items.
 - Deleting an item from YAML leaves its old entity in the registry. Clean those up in Settings → Entities if they show up as unavailable.

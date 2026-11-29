@@ -7686,7 +7686,7 @@ try { recentIcons = JSON.parse(localStorage.getItem('ha-buddy:icons') || '[]'); 
 const S = {
   tab: 'automation', files: {}, cats: {}, catRenames: {}, ha: null,
   filter: 'all', catFilter: null, q: '', group: true, sort: 'file',
-  sel: new Set(), peek: new Set(), collapsed: new Set(), scroll: {}, lastTidy: {},
+  applyMode: 'snippet', sel: new Set(), peek: new Set(), collapsed: new Set(), scroll: {}, lastTidy: {},
 };
 KEYS.forEach(k => { S.files[k] = { raw: '', items: [], header: [], trail: true }; S.cats[k] = []; S.catRenames[k] = []; });
 let haIdx = {};
@@ -7866,7 +7866,7 @@ function save() {
       }
       localStorage.setItem(STORE, JSON.stringify({
         raw: Object.fromEntries(KEYS.map(k => [k, S.files[k].raw])), edits, cats: S.cats, catRenames: S.catRenames, ha: S.ha,
-        ui: { tab: S.tab, filter: S.filter, group: S.group, sort: S.sort, collapsed: [...S.collapsed] },
+        ui: { applyMode: S.applyMode, tab: S.tab, filter: S.filter, group: S.group, sort: S.sort, collapsed: [...S.collapsed] },
       }));
     } catch (e) { /* storage unavailable: still works, just won't remember */ }
   }, 250);
@@ -7878,7 +7878,7 @@ function restore() {
   S.ha = d.ha || null; buildHaIdx();
   KEYS.forEach(k => { (d.cats?.[k] || []).forEach(c => addCat(k, c)); S.catRenames[k] = d.catRenames?.[k] || []; });
   KEYS.forEach(k => loadKind(k, d.raw?.[k] || '', d.edits?.[k]));
-  Object.assign(S, { tab: d.ui?.tab || 'automation', filter: d.ui?.filter || 'all', group: d.ui?.group ?? true, sort: d.ui?.sort || 'file' });
+  Object.assign(S, { applyMode: d.ui?.applyMode || 'snippet', tab: d.ui?.tab || 'automation', filter: d.ui?.filter || 'all', group: d.ui?.group ?? true, sort: d.ui?.sort || 'file' });
   S.collapsed = new Set(d.ui?.collapsed || []);
 }
 
@@ -8101,12 +8101,13 @@ function renderBulk() {
 function renderEmpty() {
   const k = S.tab, K = KINDS[k];
   $('#main').innerHTML = `<div class="list"><div class="empty">
-    <h2>${K.icon} Paste your <code>${K.file}</code></h2>
-    <p>Grab it from <code>/config/${K.file}</code> (File Editor, Studio Code Server, or Samba). Nothing leaves your browser — HA Buddy works entirely on this page.</p>
+    <h2>${K.icon} Load your ${K.label.toLowerCase()}</h2>
+    <p><b>Easiest:</b> click <b>⬇ Import from HA</b> up top. It pulls everything straight from Home Assistant, with no files to copy.</p>
+    <div class="row2"><button class="pri" id="emptyImport">⬇ Import from HA</button><button id="demo" class="ghost">…or play with demo data</button></div>
+    <p><b>Or</b> paste <code>${K.file}</code> yourself. Grab it from <code>/config/${K.file}</code> (File Editor, Studio Code Server, or Samba). Nothing leaves your browser — HA Buddy works entirely on this page.</p>
     <div class="drop" id="drop"><textarea id="pasteBox" rows="14" placeholder="${K.shape === 'list' ? "- id: '1700000000000'\n  alias: Porch light at sunset\n  triggers: …" : "porch_light_on:\n  alias: Porch light on\n  sequence: …"}"></textarea></div>
-    <div class="row2"><button class="pri" id="loadPaste">Load ${K.label.toLowerCase()}</button>
-      <label><input type="file" id="fileIn" accept=".yaml,.yml,text/yaml,text/plain"> </label>
-      <button id="demo" class="ghost">…or play with demo data</button></div>
+    <div class="row2"><button id="loadPaste">Load ${K.label.toLowerCase()}</button>
+      <label><input type="file" id="fileIn" accept=".yaml,.yml,text/yaml,text/plain"> </label></div>
   </div></div>`;
 }
 
@@ -8215,21 +8216,28 @@ function patched(kind) {
   return out.join('\n') + (f.trail || out.length ? '\n' : '');
 }
 
-function applyPayload() {
+function applyPayload(full = S.applyMode === 'snippet') {
   const P = { renames: {}, cats: {}, labels: [], ops: [] };
   const labels = new Set();
   for (const k of KEYS) {
     const used = new Set();
     for (const it of S.files[k].items) {
-      if (it.del || it.uid == null) continue;
+      if (it.uid == null) continue;
       const ch = changes(it), op = { d: k, u: it.uid };
+      if (it.del) { if (full) P.ops.push({ ...op, x: 1 }); continue; }
+      if (full) {
+        // edits that live in the item's own config, saved through HA's config API (same as the UI editor)
+        if (ch.includes('renamed')) op.a = it.alias;
+        if (ch.includes('description')) op.ds = it.description;
+        if (ch.includes('icon') && it.iconTarget === 'yaml') op.yi = it.icon || null;
+      }
       if (ch.includes('category')) { op.c = it.category || null; if (it.category) used.add(it.category); }
       if (ch.includes('labels')) {
         const la = it.labels.filter(l => !it.origLabels.includes(l)), lr = it.origLabels.filter(l => !it.labels.includes(l));
         if (la.length) op.la = la; if (lr.length) op.lr = lr; la.forEach(l => labels.add(l));
       }
       if (ch.includes('icon') && it.iconTarget === 'reg') op.i = it.icon || null;
-      if ('c' in op || 'i' in op || op.la || op.lr) P.ops.push(op);
+      if (['c', 'i', 'a', 'ds', 'yi'].some(f => f in op) || op.la || op.lr) P.ops.push(op);
     }
     const ren = S.catRenames[k].filter(r => r.from !== r.to);
     if (ren.length) P.renames[k] = ren;
@@ -8251,6 +8259,12 @@ const READ_SNIPPET = `(async () => {
     const st = h.states[e.entity_id];
     out.entities.push({ e: e.entity_id, d, u: e.unique_id, c: e.categories || {}, l: e.labels || [], n: e.name || null, i: e.icon || null,
       s: st ? st.state : null, t: st ? st.attributes.last_triggered ?? null : null });
+  }
+  out.configs = {};
+  for (const d of D) {
+    const ents = out.entities.filter(x => x.d === d && x.u);
+    const res = await Promise.all(ents.map(x => h.callApi('GET', 'config/' + d + '/config/' + encodeURIComponent(x.u)).then(c => [x.u, c], () => null)));
+    out.configs[d] = res.filter(Boolean);
   }
   const json = JSON.stringify(out);
   try { copy(json); console.log('%c🧹 HA Buddy: copied ' + out.entities.length + ' entities to your clipboard — paste into HA Buddy.', 'font-size:14px;color:#03a9f4'); }
@@ -8280,6 +8294,18 @@ function applySnippet(P) {
   for (const n of P.labels) if (!lm[n.toLowerCase()]) { const l = await ws({ type: 'config/label_registry/create', name: n }); lm[n.toLowerCase()] = l.label_id; log('created label', n); }
   let ok = 0; const miss = [];
   for (const o of P.ops) {
+    if (o.x || 'a' in o || 'ds' in o || 'yi' in o) {
+      const path = 'config/' + o.d + '/config/' + encodeURIComponent(o.u);
+      try {
+        if (o.x) { await h.callApi('DELETE', path); log('🪦 deleted', o.d, o.u); ok++; continue; }
+        const cfg = await h.callApi('GET', path);
+        if ('a' in o) cfg[o.d === 'scene' ? 'name' : 'alias'] = o.a;
+        if ('ds' in o) { if (o.ds) cfg.description = o.ds; else delete cfg.description; }
+        if ('yi' in o) { if (o.yi) cfg.icon = o.yi; else delete cfg.icon; }
+        await h.callApi('POST', path, cfg);
+      } catch (err) { miss.push(o.d + ':' + o.u + ' (config: ' + (err.body?.message || err.message || err.error || 'not editable in the UI?') + ')'); continue; }
+      if (!['c', 'i'].some(f => f in o) && !o.la && !o.lr) { ok++; continue; }
+    }
     const e = find(o.d, o.u);
     if (!e) { miss.push(o.d + ':' + o.u); continue; }
     const m = { type: 'config/entity_registry/update', entity_id: e.entity_id };
@@ -8310,12 +8336,33 @@ function renderExport(kindSel) {
           : c === 'icon' ? `icon ${iconGlyph(it.origIcon || defaultIcon(it))} → ${iconGlyph(it.icon || defaultIcon(it))} <span class="hint" style="margin:0">(${it.iconTarget === 'yaml' ? 'YAML' : 'HA registry'})</span>` : '🪦 <b>delete</b>');
     rows.push(`<div>${KINDS[k].icon} ${ch.includes('renamed') ? '' : `<b>${name}</b> — `}${bits.join(' · ')}</div>`);
   }
+  if (!loaded.length) { $('#exportBody').innerHTML = '<p>Nothing loaded yet.</p>'; return; }
+  const mode = S.applyMode;
+  const modeBar = `<div class="ktab"><button class="chip" data-mode="snippet" aria-pressed="${mode === 'snippet'}">⚡ Apply everything with one snippet (recommended)</button><button class="chip" data-mode="yaml" aria-pressed="${mode === 'yaml'}">📄 I’ll paste YAML files myself</button></div>`;
+  const total = P.ops.length + Object.keys(P.renames).length;
+  if (mode === 'snippet') {
+    $('#exportBody').innerHTML = `
+      <div><b>${rows.length} change${rows.length === 1 ? '' : 's'}</b>${rows.length ? '' : ' — nothing to do. Suspiciously tidy. 🧐'}</div>
+      ${rows.length ? `<div class="chg-list">${rows.join('')}</div>` : ''}
+      ${modeBar}
+      <p style="margin:0">The snippet makes the changes through HA’s own editor API, the same way the automation editor saves. HA writes the files and reloads by itself, so there’s no file copying.</p>
+      <div class="row2"><button class="pri" data-copy="apply" ${total ? '' : 'disabled'}>Copy apply snippet (${P.ops.length} item${P.ops.length === 1 ? '' : 's'})</button></div>
+      <ol>
+        <li>Make a backup first (Settings → System → Backups). Future-you says thanks.</li>
+        <li>On your HA page press <kbd>F12</kbd> → Console, paste, and hit Enter. (Chrome-based browsers may make you type <code>allow pasting</code> first.)</li>
+        <li>Watch for the 🧹 “Done!” line. Anything it couldn’t change is listed there (e.g. automations defined in packages, which the UI can’t edit either).</li>
+        <li>Then click below and re-run <b>Import from HA</b> to double-check.</li>
+      </ol>
+      <div class="row2"><button id="markApplied">✅ I applied it — reset baseline</button></div>`;
+    return;
+  }
   const yamlKinds = loaded.filter(k => S.files[k].items.some(i => changes(i).some(c => ['renamed', 'description', 'delete'].includes(c) || (c === 'icon' && i.iconTarget === 'yaml'))));
   const ks = kindSel && loaded.includes(kindSel) ? kindSel : (yamlKinds[0] || loaded[0]);
   const noId = loaded.flatMap(k => S.files[k].items.filter(i => i.uid == null && changes(i).some(c => c === 'category' || c === 'labels')));
-  $('#exportBody').innerHTML = !loaded.length ? '<p>Nothing loaded yet.</p>' : `
+  $('#exportBody').innerHTML = `
     <div><b>${rows.length} change${rows.length === 1 ? '' : 's'}</b>${rows.length ? '' : ' — nothing to do. Suspiciously tidy. 🧐'}</div>
     ${rows.length ? `<div class="chg-list">${rows.join('')}</div>` : ''}
+    ${modeBar}
     <h3 style="margin:6px 0 0">1 · YAML (names, descriptions, deletions, script/scene icons)</h3>
     ${yamlKinds.length ? '' : '<p class="hint" style="margin:0">No YAML edits — skip this step.</p>'}
     <div class="ktab">${loaded.map(k => `<button class="chip" data-ek="${k}" aria-pressed="${k === ks}">${KINDS[k].file}${yamlKinds.includes(k) ? ' •' : ''}</button>`).join('')}</div>
@@ -8355,7 +8402,7 @@ function markApplied() {
 /* ---------- import ---------- */
 function renderImport() {
   $('#importBody').innerHTML = `
-    <p style="margin:0">Pulls existing <b>categories, labels, icons, on/off state and last-run times</b> straight from HA so you’re not starting blind. Optional, but it makes the “Stale” filter and safe label edits work.</p>
+    <p style="margin:0">Pulls your <b>automations, scripts and scenes</b> plus their <b>categories, labels, icons, on/off state and last-run times</b> straight from HA. Nothing is changed; it only reads. (Tabs where you already pasted YAML keep your YAML.)</p>
     <ol><li>Open Home Assistant in this browser and press <kbd>F12</kbd> → Console.</li><li>Paste this and press Enter. It only <i>reads</i>; it copies the result to your clipboard.</li></ol>
     <pre>${esc(READ_SNIPPET)}</pre>
     <div class="row2"><button class="pri" id="copyRead">Copy read snippet</button></div>
@@ -8369,10 +8416,24 @@ function doImport(txt) {
   if (!d || !d.entities || !d.categories) return toast('Missing data — did the whole line get copied?');
   const pending = {};
   for (const k of KEYS) { pending[k] = {}; for (const it of S.files[k].items) if (changes(it).length) pending[k][it.key] = { alias: it.alias, description: it.description, del: it.del, ...(changes(it).includes('icon') ? { icon: it.icon } : {}), ...(changes(it).includes('category') ? { category: it.category } : {}), ...(changes(it).includes('labels') ? { labels: it.labels } : {}) }; }
+  const cfgs = d.configs || {}; delete d.configs;
   S.ha = d; buildHaIdx();
-  KEYS.forEach(k => loadKind(k, S.files[k].raw, pending[k]));
+  const got = [], kept = [];
+  for (const k of KEYS) {
+    const list = cfgs[k] || [];
+    if (list.length && !S.files[k].raw.trim()) { S.files[k].raw = yamlFromConfigs(k, list); got.push(`${list.length} ${KINDS[k].label.toLowerCase()}`); }
+    else if (list.length) kept.push(KINDS[k].label.toLowerCase());
+    loadKind(k, S.files[k].raw, pending[k]);
+  }
   save(); renderMain(); $('#dlgImport').close();
-  toast(`Imported ${d.entities.length} entities from HA 🏠`);
+  toast(got.length ? `Imported ${got.join(', ')} straight from HA 🏠` : `Imported HA data for ${d.entities.length} entities 🏠`
+    + (kept.length ? ` (kept your pasted ${kept.join(' & ')})` : ''));
+}
+
+function yamlFromConfigs(kind, list) {
+  const opts = { lineWidth: -1, noRefs: true, noArrayIndent: true };
+  if (KINDS[kind].shape === 'map') return jsyaml.dump(Object.fromEntries(list), opts);
+  return jsyaml.dump(list.map(([u, c]) => ({ id: u, ...c })), opts);
 }
 
 /* ---------- housekeeping ---------- */
@@ -8382,7 +8443,8 @@ function renderMore() {
     <h3 style="margin:0">Re-paste ${KINDS[k].file}</h3>
     <p class="hint" style="margin:0">Pulled a fresh copy from HA? Paste it here — your pending edits are kept (matched by id).</p>
     <textarea id="repaste" rows="8">${esc(S.files[k].raw)}</textarea>
-    <div class="row2"><button class="pri" id="doRepaste">Reload ${KINDS[k].label.toLowerCase()}</button><button id="discardTab">Discard edits on this tab</button></div>
+    <div class="row2"><button class="pri" id="doRepaste">Reload ${KINDS[k].label.toLowerCase()}</button><button id="discardTab">Discard edits on this tab</button><button id="clearTab">Empty this tab</button></div>
+    <p class="hint" style="margin:0">“Empty this tab” then <b>Import from HA</b> pulls a fresh copy straight from HA.</p>
     <h3 style="margin:8px 0 0">Other</h3>
     <div class="row2"><button id="loadDemo">Load demo data</button><button id="nuke">🧨 Clear everything</button></div>
     <p class="hint">Everything is stored only in this browser (localStorage). Nothing is sent anywhere.</p>`;
@@ -8576,7 +8638,7 @@ document.addEventListener('click', async e => {
   if (tab) { S.scroll[S.tab] = scrollY; S.tab = tab.dataset.tab; S.sel.clear(); S.catFilter = null; save(); renderMain(); scrollTo(0, S.scroll[S.tab] || 0); return; }
   if (t.closest('[data-close]')) return t.closest('dialog').close();
   if (t.id === 'btnExport') { renderExport(); return $('#dlgExport').showModal(); }
-  if (t.id === 'btnImport') { renderImport(); return $('#dlgImport').showModal(); }
+  if (t.id === 'btnImport' || t.id === 'emptyImport') { renderImport(); return $('#dlgImport').showModal(); }
   if (t.id === 'btnMore') { renderMore(); return $('#dlgMore').showModal(); }
   if (t.id === 'demo' || t.id === 'loadDemo') { $('#dlgMore').open && $('#dlgMore').close(); return loadDemo(); }
   if (t.id === 'loadPaste') { const v = $('#pasteBox').value; if (!v.trim()) return toast('Paste something first 🙂'); loadKind(S.tab, v, null); save(); renderMain(); return toast(`Loaded ${S.files[S.tab].items.length} ${KINDS[S.tab].label.toLowerCase()}`); }
@@ -8594,11 +8656,13 @@ document.addEventListener('click', async e => {
   if (t.id === 'doImport') return doImport($('#haJson').value);
   if (t.id === 'forgetHa') { S.ha = null; buildHaIdx(); KEYS.forEach(k => loadKind(k, S.files[k].raw, null)); save(); renderMain(); $('#dlgImport').close(); return toast('HA data forgotten'); }
   if (t.dataset.ek) return renderExport(t.dataset.ek);
+  if (t.dataset.mode) { S.applyMode = t.dataset.mode; save(); return renderExport(); }
   if (t.dataset.copy === 'yaml') return copyText($('#exYaml').value, KINDS[$('#exportBody').dataset.ks].file + ' copied');
   if (t.dataset.copy === 'apply') return copyText(applySnippet(applyPayload()), 'Apply snippet copied');
   if (t.dataset.dl) return download(KINDS[t.dataset.dl].file, patched(t.dataset.dl));
   if (t.id === 'markApplied') return markApplied();
   if (t.id === 'doRepaste') { const pend = {}; S.files[S.tab].items.forEach(i => { if (changes(i).length) pend[i.key] = { alias: i.alias, description: i.description, category: i.category, labels: i.labels, del: i.del, icon: i.icon }; }); loadKind(S.tab, $('#repaste').value, pend); save(); renderMain(); $('#dlgMore').close(); return toast('Reloaded with your edits kept'); }
+  if (t.id === 'clearTab') { loadKind(S.tab, '', null); S.catRenames[S.tab] = []; save(); renderMain(); $('#dlgMore').close(); return toast('Tab emptied — Import from HA will refill it'); }
   if (t.id === 'discardTab') { loadKind(S.tab, S.files[S.tab].raw, null); S.catRenames[S.tab] = []; save(); renderMain(); $('#dlgMore').close(); return toast('Edits discarded on this tab'); }
   if (t.id === 'nuke') {
     if (t.dataset.armed) { try { localStorage.removeItem(STORE); } catch (e) { } location.reload(); return; }
